@@ -1,0 +1,10 @@
+﻿__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.env
+laravel-app/vendor/
+laravel-app/node_modules/
+laravel-app/.env
+valhalla_data/

@@ -1,0 +1,93 @@
+﻿services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: ruta_copiloto
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ruta_copiloto"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  python-service:
+    build:
+      context: ./python-service
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/ruta_copiloto
+      ROUTER_PROVIDER: ${ROUTER_PROVIDER:-osrm}
+      ROUTER_URL: ${ROUTER_URL:-https://router.project-osrm.org}
+      ORS_API_KEY: ${ORS_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.1-8b-instant}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash-lite}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./python-service:/app
+
+  laravel-app:
+    image: php:8.4-cli
+    working_dir: /var/www/html
+    command: >
+      sh -c "set -e;
+      if ! php -m | grep -q pdo_pgsql; then
+        apt-get update;
+        apt-get install -y git unzip libpq-dev libzip-dev;
+        docker-php-ext-install pdo pdo_pgsql pgsql zip;
+      fi;
+      if ! command -v composer >/dev/null 2>&1; then
+        curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer;
+      fi;
+      if [ ! -f vendor/autoload.php ]; then
+        composer install --no-interaction --prefer-dist;
+      fi;
+      php artisan key:generate --force --no-interaction || true;
+      php artisan migrate --force --no-interaction || true;
+      exec php artisan serve --host=0.0.0.0 --port=8080"
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      APP_URL: http://localhost:8080
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_DATABASE: ruta_copiloto
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      QUEUE_CONNECTION: database
+      PYTHON_SERVICE_URL: http://python-service:8000
+      ROUTER_PROVIDER: ${ROUTER_PROVIDER:-osrm}
+      ROUTER_URL: ${ROUTER_URL:-https://router.project-osrm.org}
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      python-service:
+        condition: service_started
+    volumes:
+      - ./laravel-app:/var/www/html
+
+  # Fase 3 (opcional): motor propio Valhalla con extracto OSM regional.
+  # Requiere descargar un .osm.pbf en ./valhalla_data (ver README).
+  # valhalla:
+  #   image: ghcr.io/gis-ops/docker-valhalla/valhalla:latest
+  #   ports:
+  #     - "8002:8002"
+  #   volumes:
+  #     - ./valhalla_data:/custom_files
+  #   environment:
+  #     - tile_urls=https://download.geofabrik.de/north-america/mexico-latest.osm.pbf
+
+volumes:
+  pgdata:
